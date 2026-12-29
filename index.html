@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>株式ダミー取引ダッシュボード</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.6 system-ui,'Hiragino Sans',sans-serif;background:#0f1117;color:#e2e8f0;min-height:100vh}
+header{padding:20px 24px 12px;border-bottom:1px solid #2d3748}
+header h1{font-size:18px;font-weight:700;color:#fff}
+header small{color:#718096;font-size:12px}
+.cards{display:flex;gap:16px;padding:20px 24px;flex-wrap:wrap}
+.card{background:#1a1f2e;border:1px solid #2d3748;border-radius:8px;padding:16px 20px;min-width:180px;flex:1}
+.card label{font-size:11px;color:#718096;text-transform:uppercase;letter-spacing:.05em}
+.card .val{font-size:24px;font-weight:700;margin-top:4px}
+.up{color:#48bb78}.dn{color:#fc8181}.neu{color:#e2e8f0}
+section{padding:0 24px 24px}
+h2{font-size:13px;font-weight:600;color:#a0aec0;margin:20px 0 10px;text-transform:uppercase;letter-spacing:.05em}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:right;padding:8px 10px;color:#718096;font-weight:500;border-bottom:1px solid #2d3748;font-size:11px}
+th:first-child{text-align:left}
+td{text-align:right;padding:8px 10px;border-bottom:1px solid #1a1f2e}
+td:first-child{text-align:left}
+tr:hover td{background:#1a1f2e}
+.empty{color:#4a5568;padding:16px 10px;font-size:13px}
+.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600}
+.badge-buy{background:#1a3a2a;color:#48bb78}
+.badge-sell{background:#3a1a1a;color:#fc8181}
+.btn-reset{background:#2d3748;color:#a0aec0;border:1px solid #4a5568;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:12px;float:right;margin-top:-4px}
+.btn-reset:hover{background:#4a5568;color:#e2e8f0}
+#status{font-size:11px;color:#4a5568;padding:0 24px 12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>株式ダミー取引ダッシュボード</h1>
+  <small>Claude の自律取引シミュレーター（yfinance・約20分遅れ）</small>
+</header>
+
+<div class="cards">
+  <div class="card">
+    <label>現金残高</label>
+    <div class="val neu" id="cash">–</div>
+  </div>
+  <div class="card">
+    <label>評価額合計</label>
+    <div class="val neu" id="total">–</div>
+  </div>
+  <div class="card">
+    <label>損益</label>
+    <div class="val neu" id="pnl">–</div>
+  </div>
+</div>
+
+<div id="status">読み込み中...</div>
+
+<section>
+  <h2>保有株
+    <button class="btn-reset" id="resetBtn">リセット</button>
+  </h2>
+  <div class="scroll">
+    <table id="holdingsTable">
+      <thead>
+        <tr>
+          <th>銘柄</th>
+          <th>保有数</th>
+          <th>平均取得</th>
+          <th>現在値</th>
+          <th>評価額</th>
+          <th>評価損益</th>
+        </tr>
+      </thead>
+      <tbody id="holdingsBody">
+        <tr><td class="empty" colspan="6">保有株なし</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>取引履歴（直近50件）</h2>
+  <div class="scroll">
+    <table id="historyTable">
+      <thead>
+        <tr>
+          <th>日時</th>
+          <th>銘柄</th>
+          <th>売買</th>
+          <th>数量</th>
+          <th>価格</th>
+          <th>合計</th>
+        </tr>
+      </thead>
+      <tbody id="historyBody">
+        <tr><td class="empty" colspan="6">取引履歴なし</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+const fmt = (n) => n == null ? '–' : Number(n).toLocaleString('ja-JP', {maximumFractionDigits: 1});
+const fmtPct = (n) => n == null ? '–' : (n >= 0 ? '+' : '') + n.toFixed(2) + '%';
+const colorClass = (n) => n == null ? 'neu' : n > 0 ? 'up' : n < 0 ? 'dn' : 'neu';
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/portfolio');
+    const d = await r.json();
+
+    document.getElementById('cash').textContent = fmt(d.cash) + '円';
+    document.getElementById('total').textContent = fmt(d.total_value) + '円';
+
+    const pnlEl = document.getElementById('pnl');
+    pnlEl.textContent = (d.pnl >= 0 ? '+' : '') + fmt(d.pnl) + '円（' + fmtPct(d.pnl_pct) + '）';
+    pnlEl.className = 'val ' + colorClass(d.pnl);
+
+    // 保有株
+    const hbody = document.getElementById('holdingsBody');
+    const entries = Object.entries(d.holdings);
+    if (entries.length === 0) {
+      hbody.innerHTML = '<tr><td class="empty" colspan="6">保有株なし</td></tr>';
+    } else {
+      hbody.innerHTML = entries.map(([code, h]) => {
+        const pnlCls = colorClass(h.pnl);
+        return `<tr>
+          <td><b>${code}</b> <span style="color:#718096">${h.name}</span></td>
+          <td>${fmt(h.qty)}株</td>
+          <td>${fmt(h.avg_price)}円</td>
+          <td>${h.current_price != null ? fmt(h.current_price) + '円' : '–'}</td>
+          <td>${h.market_value != null ? fmt(h.market_value) + '円' : '–'}</td>
+          <td class="${pnlCls}">${h.pnl != null ? (h.pnl >= 0 ? '+' : '') + fmt(h.pnl) + '円' : '–'}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    document.getElementById('status').textContent = '最終更新: ' + d.updated;
+  } catch (e) {
+    document.getElementById('status').textContent = 'サーバーに接続できません';
+  }
+
+  // 取引履歴
+  try {
+    const r2 = await fetch('/api/history');
+    const trades = await r2.json();
+    const hbody2 = document.getElementById('historyBody');
+    if (!trades.length) {
+      hbody2.innerHTML = '<tr><td class="empty" colspan="6">取引履歴なし</td></tr>';
+    } else {
+      hbody2.innerHTML = [...trades].reverse().slice(0, 50).map(t => `<tr>
+        <td style="color:#718096">${t.time}</td>
+        <td><b>${t.code}</b></td>
+        <td><span class="badge badge-${t.action}">${t.action === 'buy' ? '買' : '売'}</span></td>
+        <td>${fmt(t.qty)}株</td>
+        <td>${fmt(t.price)}円</td>
+        <td>${fmt(t.total)}円</td>
+      </tr>`).join('');
+    }
+  } catch (_) {}
+}
+
+document.getElementById('resetBtn').addEventListener('click', async () => {
+  if (!confirm('ポートフォリオをリセットしますか？\n（現金100万円に戻し、取引履歴を消去します）')) return;
+  await fetch('/api/reset', {method: 'POST'});
+  refresh();
+});
+
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>
